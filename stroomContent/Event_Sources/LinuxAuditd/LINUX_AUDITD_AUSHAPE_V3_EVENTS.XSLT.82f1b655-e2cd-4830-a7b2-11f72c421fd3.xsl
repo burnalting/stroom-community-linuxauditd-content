@@ -3,6 +3,11 @@
 
   <!--
   Change Log:
+  20270101:
+  - More targeted mount/umount[2], open/access and stat matches
+  - Support fsconfig,fspick,fsopen,open_tree,open_tree_attr,mount_setattr,move_mount systemcalls
+  - Support statmount, listmount systemcalls
+  - Move single syscall line processing to the end (just before Unknown option)
   20261024
   - Support chroot systemcall
   - Reassessed bpf records as being the primary action and associated syscalls the incidental
@@ -786,9 +791,10 @@
 
         <!-- 20221221: If an unsolicted BPF event is associated with a syscall, the syscall wins 
         20251024 - incorrect, the syscall is the incidental activity and the bpf activity is the primary-->
+
         <!--
         <xsl:when test="name(data/*[1]) = 'bpf' and data/syscall">
-          <xsl:value-of select="name(data/syscall)" />
+        <xsl:value-of select="name(data/syscall)" />
         </xsl:when>
         -->
         <xsl:otherwise>
@@ -1060,7 +1066,7 @@
         <!-- open -->
 
         <!-- 20221221: Add faccessat2 -->
-        <xsl:when test="$act='syscall' and matches($subact,'^open|^access|accessat$|accessat2$')">
+        <xsl:when test="$act='syscall' and matches($subact,'^(open|openat|openat2|access|faccessat|faccessat2|open_by_handle_at)$')">
           <xsl:call-template name="emitOpen" />
         </xsl:when>
 
@@ -1129,6 +1135,7 @@
             <xsl:with-param name="_change" select="'FilesystemRoot'" />
           </xsl:call-template>
         </xsl:when>
+
         <!-- create -->
         <xsl:when test="$act='syscall' and (contains($subact,'creat') or contains($subact, 'truncate'))">
           <xsl:call-template name="emitCreate" />
@@ -1140,7 +1147,9 @@
         </xsl:when>
 
         <!-- Mount/unmount -->
-        <xsl:when test="$act='syscall' and contains($subact, 'mount')">
+
+        <!-- 20270101: More targeted mount/umount[2] match -->
+        <xsl:when test="$act='syscall' and matches($subact, '^(mount|umount2?)$')">
           <xsl:call-template name="processEvent">
             <xsl:with-param name="processAction" select="'Execute'" />
             <xsl:with-param name="processType" select="'OS'" />
@@ -1312,30 +1321,6 @@
           </xsl:call-template>
         </xsl:when>
 
-        <!-- 
-        Generic System Call
-        Eventually we should stop the long OR test on subact and just test
-        for a syscall and the fact there is only ONE data subelement (excluding proctitle) - ie the syscall
-        -->
-
-        <!--
-        <xsl:when test="$act = 'syscall' and matches($subact, '^sem...$|semop|^msg...$|^shm...|^shmat|^ioctl|fork$|capset|setgroups|setfsgid|setfsuid|setregid|setreuid|clone|mmap|inotify_rm_watch|seek|fcntl|read|write|rt_sigaction')">
-        -->
-        <xsl:when test="$act = 'syscall' and count(data/*[not(self::proctitle)]) = 1">
-          <xsl:call-template name="processEvent">
-            <xsl:with-param name="processAction" select="'Call'" />
-            <xsl:with-param name="processType" select="'OS'" />
-          </xsl:call-template>
-        </xsl:when>
-
-        <!-- Cater for single system call with an avc element which probably implies failure -->
-        <xsl:when test="$act = 'syscall' and count(data/syscall) = 1 and count(data/avc) >= 1">
-          <xsl:call-template name="processEvent">
-            <xsl:with-param name="processAction" select="'Call'" />
-            <xsl:with-param name="processType" select="'OS'" />
-          </xsl:call-template>
-        </xsl:when>
-
         <!-- Software Update -->
         <xsl:when test="$act = 'software_update'">
           <xsl:call-template name="emitSoftwareUpdate" />
@@ -1359,9 +1344,69 @@
           </xsl:call-template>
         </xsl:when>
 
-        <!-- stat -->
-        <xsl:when test="$act = 'syscall' and contains($subact, 'stat')">
+        <!-- stat 
+        20270101: Improve matching -->
+        <xsl:when test="$act = 'syscall' and matches($subact,'^(stat|fstat|lstat|newfstatat|fstatat|statx|statfs|fstatfs)$')">
           <xsl:call-template name="emitFileStatus" />
+        </xsl:when>
+
+        <!-- 20270101:
+        fsconfig,fsopen,fspick,fsmount,open_tree,open_tree_attr,mount_setattr,move_mount
+        statmount, listmount -->
+      
+        <xsl:when test="$act = 'syscall' and contains($subact, 'fsconfig')">
+          <xsl:call-template name="emitFsconfig" />
+        </xsl:when>
+        <xsl:when test="$act = 'syscall' and contains($subact,'mount_setattr')">
+          <xsl:call-template name="emitMountSetattr" />
+        </xsl:when>
+        <xsl:when test="$act = 'syscall' and contains($subact,'fsopen')">
+          <xsl:call-template name="emitFsopen" />
+        </xsl:when>
+        <xsl:when test="$act = 'syscall' and contains($subact,'fspick')">
+          <xsl:call-template name="emitFspick" />
+        </xsl:when>
+        <xsl:when test="$act = 'syscall' and contains($subact,'fsmount')">
+          <xsl:call-template name="emitFsmount" />
+        </xsl:when>
+        <xsl:when test="$act = 'syscall' and matches($subact,'open_tree|open_tree_attr')">
+          <xsl:call-template name="emitOpenTree" />
+        </xsl:when>
+     
+        <xsl:when test="$act = 'syscall' and contains($subact, 'move_mount')">
+          <xsl:call-template name='emitMoveMount' />
+        </xsl:when>
+       
+        <xsl:when test="$act = 'syscall' and contains($subact, 'statmount')">
+          <xsl:call-template name='emitStatmount' />
+        </xsl:when>
+        <xsl:when test="$act = 'syscall' and contains($subact, 'listmount')">
+          <xsl:call-template name='emitListmount' />
+        </xsl:when>
+
+        <!-- 
+        20270101: Move to allow other one data element system calls to work
+        Generic System Call
+        Eventually we should stop the long OR test on subact and just test
+        for a syscall and the fact there is only ONE data subelement (excluding proctitle) - ie the syscall
+        -->
+
+        <!--
+        <xsl:when test="$act = 'syscall' and matches($subact, '^sem...$|semop|^msg...$|^shm...|^shmat|^ioctl|fork$|capset|setgroups|setfsgid|setfsuid|setregid|setreuid|clone|mmap|inotify_rm_watch|seek|fcntl|read|write|rt_sigaction')">
+        -->
+        <xsl:when test="$act = 'syscall' and count(data/*[not(self::proctitle)]) = 1">
+          <xsl:call-template name="processEvent">
+            <xsl:with-param name="processAction" select="'Call'" />
+            <xsl:with-param name="processType" select="'OS'" />
+          </xsl:call-template>
+        </xsl:when>
+
+        <!-- Cater for single system call with an avc element which probably implies failure -->
+        <xsl:when test="$act = 'syscall' and count(data/syscall) = 1 and count(data/avc) >= 1">
+          <xsl:call-template name="processEvent">
+            <xsl:with-param name="processAction" select="'Call'" />
+            <xsl:with-param name="processType" select="'OS'" />
+          </xsl:call-template>
         </xsl:when>
 
         <!-- -->
@@ -3725,30 +3770,31 @@
             </Configuration>
           </After>
         </xsl:when>
-        
+
         <!-- 20261024 - chroot -->
         <xsl:when test="data/syscall/syscall/@i = 'chroot'">
-        <Before>
-          <Configuration>
-            <Type>
-              <xsl:value-of select="$_change" />
-            </Type>
-            <Data Name="OldRoot" Value="/"/>
-          </Configuration>
-        </Before>
-        <After>
-          <Configuration>
-            <Type>
-              <xsl:value-of select="$_change" />
-            </Type>
-            <Data Name="NewRoot">
-              <xsl:attribute name="Value">
-                <xsl:value-of select="data/path/item/name/@i"/>
-              </xsl:attribute>
-            </Data> 
-          </Configuration>
-        </After>
+          <Before>
+            <Configuration>
+              <Type>
+                <xsl:value-of select="$_change" />
+              </Type>
+              <Data Name="OldRoot" Value="/" />
+            </Configuration>
+          </Before>
+          <After>
+            <Configuration>
+              <Type>
+                <xsl:value-of select="$_change" />
+              </Type>
+              <Data Name="NewRoot">
+                <xsl:attribute name="Value">
+                  <xsl:value-of select="data/path/item/name/@i" />
+                </xsl:attribute>
+              </Data>
+            </Configuration>
+          </After>
         </xsl:when>
+
         <!-- -->
         <xsl:otherwise>
           <After>
@@ -3904,10 +3950,10 @@
   record is frequently the actual bpf call and is directly relevant.
   On op=UNLOAD: Unloading happens when the last reference to the program is dropped.
   This can occur:
-    When a process exits
-    When a file descriptor is closed
-    When a map or program is released by the kernel
-    During normal cleanup inside a daemon
+  When a process exits
+  When a file descriptor is closed
+  When a map or program is released by the kernel
+  During normal cleanup inside a daemon
   The process that drops the last reference may be doing something completely unrelated
   at that exact moment (a read, write, poll, etc.). The kernel still attaches a SYSCALL
   record for whatever was happening in that process context, but it is not the cause
@@ -3919,13 +3965,15 @@
         <Object>
           <Type>ProgramId</Type>
           <Id>
+
             <!-- 20261024 - can also be prog-id -->
             <xsl:value-of select="data//(progid|prog-id)/@i" />
           </Id>
         </Object>
       </After>
+
       <!-- 20261024: Add context -->
-         <xsl:call-template name="emitOutcome" />
+      <xsl:call-template name="emitOutcome" />
       <xsl:call-template name="processIncidentals" />
     </Update>
   </xsl:template>
@@ -4286,6 +4334,310 @@
     <xsl:for-each select="data/mac_ipsec_event/*[not(self::src|self::dst|self::src_prefixlen|self::dst_prefixlen|self::op|self::spi|self::res|self::subj|self::ses|self::auid)]">
       <Data Name="{name(.)}" Value="{@i}" />
     </xsl:for-each>
+  </xsl:template>
+
+  <!-- 20270101: Helpers for fs api syscalls - fsconfig,fsopen,fspick,fsmount,open_tree,open_tree_attr,mount_setattr,move_mount -->
+  <xsl:function name="stroom:flag-set" as="xs:boolean">
+    <xsl:param name="arg" as="xs:string" />
+    <xsl:param name="bit" as="xs:integer" />
+    <xsl:param name="name" as="xs:string" />
+    <xsl:sequence select="
+    if (contains($arg, $name)) then true()
+    else if (starts-with($arg,'0x'))
+      then ((xs:integer(stroom:hex-to-dec(substring($arg,3))) idiv $bit) mod 2 = 1)
+    else false()" />
+  </xsl:function>
+
+  <!-- Emit a Data item only when the argument exists -->
+  <xsl:template name="optArg">
+    <xsl:param name="name" />
+    <xsl:param name="arg" />
+    <xsl:if test="exists($arg)">
+      <Data Name="{$name}" Value="{$arg}" />
+    </xsl:if>
+  </xsl:template>
+
+  <!-- Folder when a path exists, otherwise Configuration. Order: Type, Path, Data -->
+  <xsl:template name="mountApiObject">
+    <xsl:param name="type" />
+    <xsl:param name="pathname" select="()" />
+    <xsl:param name="newfd" select="false()" />
+    <xsl:param name="fdarg" select="()" />
+    <xsl:param name="extra" select="()" />
+    <xsl:element name="{if (exists($pathname)) then 'Folder' else 'Configuration'}">
+      <Type>
+        <xsl:value-of select="$type" />
+      </Type>
+      <xsl:if test="exists($pathname)">
+        <xsl:call-template name="genPath">
+          <xsl:with-param name="_fn" select="$pathname" />
+        </xsl:call-template>
+      </xsl:if>
+      <xsl:if test="$newfd and data/syscall/success/@i='yes'">
+        <Data Name="NewFd" Value="{data/syscall/exit/@i}" />
+      </xsl:if>
+      <xsl:if test="exists($fdarg)">
+        <Data Name="DirFd" Value="{$fdarg}" />
+      </xsl:if>
+      <xsl:copy-of select="$extra/*" />
+    </xsl:element>
+  </xsl:template>
+
+  <!-- 20270101:
+  fsopen -->
+  <xsl:template name="emitFsopen">
+    <Create>
+      <xsl:call-template name="mountApiObject">
+        <xsl:with-param name="type" select="'FilesystemContext'" />
+        <xsl:with-param name="newfd" select="true()" />
+        <xsl:with-param name="extra">
+          <Data Name="Flags" Value="{data/syscall/a1/@i}" />
+        </xsl:with-param>
+      </xsl:call-template>
+      <xsl:call-template name="emitOutcome" />
+      <xsl:call-template name="processIncidentals" />
+      <xsl:call-template name="processPathIncidentals" />
+    </Create>
+  </xsl:template>
+
+  <!-- 20270101:
+  fspick -->
+  <xsl:template name="emitFspick">
+    <View>
+      <xsl:variable name="pn" select="data/path/item[last()]/name/@i" />
+      <xsl:call-template name="mountApiObject">
+        <xsl:with-param name="type" select="'FilesystemContext'" />
+        <xsl:with-param name="pathname" select="$pn" />
+        <xsl:with-param name="newfd" select="true()" />
+        <xsl:with-param name="fdarg" select="data/syscall/a0/@i" />
+        <xsl:with-param name="extra">
+          <Data Name="Flags" Value="{data/syscall/a2/@i}" />
+        </xsl:with-param>
+      </xsl:call-template>
+      <xsl:call-template name="emitOutcome" />
+      <xsl:call-template name="processIncidentals" />
+      <xsl:call-template name="processPathIncidentals" />
+    </View>
+  </xsl:template>
+
+  <!-- 20270101:
+  fsmount -->
+  <xsl:template name="emitFsmount">
+    <xsl:variable name="a" select="data/syscall/a2/@i" />
+    <Create>
+      <xsl:call-template name="mountApiObject">
+        <xsl:with-param name="type" select="'DetachedMount'" />
+        <xsl:with-param name="newfd" select="true()" />
+        <xsl:with-param name="fdarg" select="data/syscall/a0/@i" />
+        <xsl:with-param name="extra">
+          <Data Name="Flags" Value="{data/syscall/a1/@i}" />
+          <Data Name="MountAttrFlags" Value="{$a}" />
+        </xsl:with-param>
+      </xsl:call-template>
+      <xsl:call-template name="emitOutcome" />
+      <xsl:call-template name="processIncidentals" />
+      <xsl:call-template name="processPathIncidentals" />
+    </Create>
+  </xsl:template>
+
+  <!-- 20270101:
+  fsconfig: new mount API, set a parameter on a filesystem context -->
+  <xsl:template name="emitFsconfig">
+    <Update>
+      <After>
+        <xsl:call-template name="mountApiObject">
+          <xsl:with-param name="type" select="'FilesystemContext'" />
+          <xsl:with-param name="fdarg" select="data/syscall/a0/@i" />
+          <xsl:with-param name="extra">
+            <Data Name="FsConfigCmd" Value="{data/syscall/a1/@i}" />
+
+            <!-- fsconfig: aux, which is an fd for SET_FD and a dirfd for SET_PATH* -->
+            <xsl:call-template name="optArg">
+              <xsl:with-param name="name" select="'FsConfigAux'" />
+              <xsl:with-param name="arg" select="data/syscall/a4/@i" />
+            </xsl:call-template>
+          </xsl:with-param>
+        </xsl:call-template>
+      </After>
+      <xsl:call-template name="emitOutcome" />
+      <xsl:call-template name="processIncidentals" />
+      <xsl:call-template name="processPathIncidentals" />
+    </Update>
+  </xsl:template>
+
+  <!-- 20270101:
+  open_tree, open_tree_attr -->
+  <xsl:template name="emitOpenTree">
+    <xsl:variable name="clone" select="stroom:flag-set(data/syscall/a2/@i, 1, 'OPEN_TREE_CLONE')" />
+    <xsl:variable name="rec" select="stroom:flag-set(data/syscall/a2/@i, 32768, 'AT_RECURSIVE')" />
+    <xsl:variable name="pn" select="data/path/item[last()]/name/@i" />
+    <xsl:element name="{if ($clone) then 'Create' else 'View'}">
+      <xsl:call-template name="mountApiObject">
+        <xsl:with-param name="type" select="if ($clone) then 'DetachedMount' else 'MountTree'" />
+        <xsl:with-param name="pathname" select="$pn" />
+        <xsl:with-param name="newfd" select="true()" />
+        <xsl:with-param name="fdarg" select="data/syscall/a0/@i" />
+        <xsl:with-param name="extra">
+          <Data Name="Flags" Value="{data/syscall/a2/@i}" />
+          <Data Name="Detached" Value="{$clone}" />
+          <Data Name="Recursive" Value="{$rec}" />
+          <xsl:if test="data/syscall/syscall/@i='open_tree_attr'">
+            <Data Name="AttrStructPtr" Value="{data/syscall/a3/@i}" />
+            <xsl:call-template name="optArg">
+              <xsl:with-param name="name" select="'AttrStructSize'" />
+              <xsl:with-param name="arg" select="data/syscall/a4/@i" />
+            </xsl:call-template>
+          </xsl:if>
+        </xsl:with-param>
+      </xsl:call-template>
+      <xsl:call-template name="emitOutcome" />
+      <xsl:call-template name="processIncidentals" />
+      <xsl:call-template name="processPathIncidentals" />
+    </xsl:element>
+  </xsl:template>
+
+  <!-- 20270101:
+  mount_setattr -->
+  <xsl:template name="emitMountSetattr">
+    <xsl:variable name="rec" select="stroom:flag-set(data/syscall/a2/@i, 32768, 'AT_RECURSIVE')" />
+    <xsl:variable name="pn" select="data/path/item[last()]/name/@i" />
+    <Update>
+      <After>
+        <xsl:call-template name="mountApiObject">
+          <xsl:with-param name="type" select="'MountTree'" />
+          <xsl:with-param name="pathname" select="$pn" />
+          <xsl:with-param name="fdarg" select="data/syscall/a0/@i" />
+          <xsl:with-param name="extra">
+            <Data Name="Flags" Value="{data/syscall/a2/@i}" />
+            <Data Name="Recursive" Value="{stroom:flag-set(data/syscall/a2/@i,32768,'AT_RECURSIVE')}" />
+            <Data Name="AttrStructPtr" Value="{data/syscall/a3/@i}" />
+            <xsl:call-template name="optArg">
+              <xsl:with-param name="name" select="'AttrStructSize'" />
+              <xsl:with-param name="arg" select="data/syscall/a4/@i" />
+            </xsl:call-template>
+          </xsl:with-param>
+        </xsl:call-template>
+      </After>
+      <xsl:call-template name="emitOutcome" />
+      <xsl:call-template name="processIncidentals" />
+      <xsl:call-template name="processPathIncidentals" />
+    </Update>
+  </xsl:template>
+
+  <!-- 20270101:
+  move_mount -->
+  <xsl:template name="emitMoveMount">
+    <xsl:variable name="nitems" select="count(data/path/item)" />
+    <xsl:variable name="fd" select="data/syscall/a0/@i[. != 'AT_FDCWD']" />
+    <xsl:variable name="f" select="data/syscall/a4/@i" />
+    <xsl:variable name="hasA4" select="exists(data/syscall/a4)" />
+    <xsl:variable name="hasA5" select="exists(data/syscall/a5)" />
+    <xsl:variable name="fEmpty" as="xs:boolean" select="
+    if ($hasA4) then stroom:flag-set($f, 4, 'MOVE_MOUNT_F_EMPTY_PATH')
+    else ($nitems le 1 and exists($fd))" />
+    <xsl:variable name="tEmpty" as="xs:boolean" select="
+    if ($hasA4) then stroom:flag-set($f, 64, 'MOVE_MOUNT_T_EMPTY_PATH')
+    else false()" />
+    <xsl:variable name="srcPath" select="
+    if ($fEmpty or $nitems = 0) then ()
+    else if ($nitems gt 1 or $tEmpty) then data/path/item[1]/name/@i
+    else ()" />
+    <xsl:variable name="dstPath" select="
+    if ($tEmpty or $nitems = 0) then ()
+    else data/path/item[last()]/name/@i" />
+    <xsl:variable name="flagData">
+      <xsl:if test="$hasA4">
+        <Data Name="MoveMountFlags" Value="{$f}" />
+        <Data Name="Beneath" Value="{stroom:flag-set($f, 512, 'MOVE_MOUNT_BENEATH')}" />
+        <Data Name="SetGroup" Value="{stroom:flag-set($f, 256, 'MOVE_MOUNT_SET_GROUP')}" />
+      </xsl:if>
+    </xsl:variable>
+    <xsl:choose>
+
+      <!-- Detached mount attached at a path: one object only, so Create -->
+      <xsl:when test="$fEmpty">
+        <Create>
+          <xsl:call-template name="mountApiObject">
+            <xsl:with-param name="type" select="'MountPoint'" />
+            <xsl:with-param name="pathname" select="$dstPath" />
+            <xsl:with-param name="extra">
+              <Data Name="FromFd" Value="{$fd}" />
+              <xsl:if test="data/syscall/a2/@i != 'AT_FDCWD'">
+                <Data Name="ToDirFd" Value="{data/syscall/a2/@i}" />
+              </xsl:if>
+              <xsl:copy-of select="$flagData/*" />
+            </xsl:with-param>
+          </xsl:call-template>
+          <xsl:call-template name="emitOutcome" />
+          <xsl:call-template name="processIncidentals" />
+          <xsl:call-template name="processPathIncidentals" />
+        </Create>
+      </xsl:when>
+      <xsl:otherwise>
+
+        <!-- Existing mount relocated: Source and Destination are both required -->
+        <Move>
+          <Source>
+            <xsl:call-template name="mountApiObject">
+              <xsl:with-param name="type" select="'MountPoint'" />
+              <xsl:with-param name="pathname" select="$srcPath" />
+              <xsl:with-param name="fdarg" select="if (empty($srcPath)) then $fd else ()" />
+            </xsl:call-template>
+          </Source>
+          <Destination>
+            <xsl:call-template name="mountApiObject">
+              <xsl:with-param name="type" select="'MountPoint'" />
+              <xsl:with-param name="pathname" select="$dstPath" />
+              <xsl:with-param name="fdarg" select="if ($tEmpty) then data/syscall/a2/@i else ()" />
+              <xsl:with-param name="extra">
+                <xsl:copy-of select="$flagData/*" />
+              </xsl:with-param>
+            </xsl:call-template>
+          </Destination>
+          <xsl:call-template name="emitOutcome" />
+          <xsl:call-template name="processIncidentals" />
+          <xsl:call-template name="processPathIncidentals" />
+        </Move>
+      </xsl:otherwise>
+    </xsl:choose>
+  </xsl:template>
+
+  <!-- 20270101:
+  statmount, listmount -->
+  <xsl:template name="emitStatmount">
+    <View>
+      <xsl:call-template name="mountApiObject">
+        <xsl:with-param name="type" select="'MountInfoQuery'" />
+        <xsl:with-param name="extra">
+          <Data Name="Query" Value="statmount" />
+          <Data Name="ReqPtr" Value="{data/syscall/a0/@i}" />
+          <Data Name="BufSize" Value="{data/syscall/a2/@i}" />
+          <Data Name="Flags" Value="{data/syscall/a3/@i}" />
+        </xsl:with-param>
+      </xsl:call-template>
+      <xsl:call-template name="emitOutcome" />
+      <xsl:call-template name="processIncidentals" />
+      <xsl:call-template name="processPathIncidentals" />
+    </View>
+  </xsl:template>
+  <xsl:template name="emitListmount">
+    <View>
+      <xsl:call-template name="mountApiObject">
+        <xsl:with-param name="type" select="'MountInfoQuery'" />
+        <xsl:with-param name="extra">
+          <Data Name="Query" Value="listmount" />
+          <Data Name="ReqPtr" Value="{data/syscall/a0/@i}" />
+          <Data Name="MaxIds" Value="{data/syscall/a2/@i}" />
+          <Data Name="Flags" Value="{data/syscall/a3/@i}" />
+          <xsl:if test="data/syscall/success/@i='yes'">
+            <Data Name="IdsReturned" Value="{data/syscall/exit/@i}" />
+          </xsl:if>
+        </xsl:with-param>
+      </xsl:call-template>
+      <xsl:call-template name="emitOutcome" />
+      <xsl:call-template name="processIncidentals" />
+      <xsl:call-template name="processPathIncidentals" />
+    </View>
   </xsl:template>
 
   <!-- -->
@@ -4686,6 +5038,7 @@
       
       
       </xsl:variable> -->
+
       <!-- 20260819: Cater for recommended kernel change dated 13 Aug 2026 to cater for more than four args - a0,a1,a2,a3 -->
       <xsl:variable name="sargs">
         <xsl:for-each select="data/syscall/*[matches(local-name(), '^a[0-9]+$')][@i]">
@@ -4751,7 +5104,7 @@
     <xsl:if test="data//avc">
       <Data Name="avc" Value="{data//avc/@i}" />
     </xsl:if>
-    
+
     <!-- 20261024: Add BPRM_FCAPS - Binary program file capabilities
     - information about file system capabilities increasing permissions
     fver: Version of the file's capability xattr format (0 = no/legacy caps)
@@ -4763,9 +5116,9 @@
     frootid: The rootid used to map the files caps into user space
     -->
     <xsl:if test="data/bprm_fcaps">
-       <xsl:for-each select="data/bprm_fcaps/*">
-         <Data Name="{concat('bprm_', local-name())}" Value="{@i}"/>
-        </xsl:for-each>
+      <xsl:for-each select="data/bprm_fcaps/*">
+        <Data Name="{concat('bprm_', local-name())}" Value="{@i}" />
+      </xsl:for-each>
     </xsl:if>
   </xsl:template>
 
